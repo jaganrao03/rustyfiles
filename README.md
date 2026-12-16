@@ -1,3 +1,7 @@
+> [!IMPORTANT]
+> **Experimental Linux fork maintained by Jagan.** This is not an official upstream release.
+> See [Linux build, desktop setup and limitations](README.linux.md). The upstream Windows/macOS README follows below.
+
 <p align="center">
   <b>English</b> ·
   <a href="README.zh-CN.md">简体中文</a> ·

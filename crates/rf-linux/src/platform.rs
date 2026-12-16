@@ -3296,33 +3296,12 @@ pub mod shell {
     /// Whether the configured terminal is inalterm: nothing is configured on Linux.
     pub fn is_inalterm_selected() -> bool { false }
     pub fn open(path: &Path) -> anyhow::Result<()> {
-        anyhow::ensure!(!path.as_os_str().is_empty(), "Cannot open an empty target");
-        // A relative filename beginning with '-' must never become a helper option.
-        // Keep native path bytes intact and pass the target as one literal argument.
-        let is_url = path.to_str().is_some_and(|s| {
-            s.starts_with("https://") || s.starts_with("http://") || s.starts_with("mailto:")
-        });
-        let target = if path.is_absolute() || is_url {
-            path.to_path_buf()
-        } else {
-            std::env::current_dir()?.join(path)
-        };
-        let mut child = std::process::Command::new("xdg-open")
-            .arg(&target)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map_err(|err| anyhow::anyhow!("Could not launch xdg-open for {}: {err}", target.display()))?;
-        // Do not block the UI waiting for an external app, but always reap the child.
-        std::thread::spawn(move || {
-            match child.wait() {
-                Ok(status) if !status.success() => eprintln!("xdg-open failed for {}: {status}", target.display()),
-                Err(err) => eprintln!("Could not wait for xdg-open: {err}"),
-                _ => {}
-            }
-        });
-        Ok(())
+        crate::desktop_open::open(path, false)
+    }
+
+    /// Observe immediate desktop errors; call only off the UI thread.
+    pub fn open_observed(path: &Path) -> anyhow::Result<()> {
+        crate::desktop_open::open(path, true)
     }
     pub fn open_with(_path: &Path) -> anyhow::Result<()> { anyhow::bail!("open_with not implemented on Linux yet") }
     pub fn open_with_dialog(_owner: windows::Win32::Foundation::HWND, _path: &Path) -> anyhow::Result<()> {

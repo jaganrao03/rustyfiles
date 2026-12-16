@@ -1495,7 +1495,8 @@ fn one_selected_file(tab: &FolderView) -> Option<PathBuf> {
 /// DirectLook") instead of handing it to the system's photo viewer, whose arrows only walk the folder it was given.
 pub(crate) fn opens_in_look(path: &std::path::Path, cx: &App) -> bool {
     let s = cx.global::<crate::settings::Settings>();
-    s.look_pictures_open
+    !cfg!(target_os = "linux")
+        && s.look_pictures_open
         && s.directlook_enabled
         && path
             .extension()

@@ -7,6 +7,7 @@
 #![cfg(target_os = "linux")]
 
 mod ops;
+mod desktop_open;
 pub mod collate;
 mod devices;
 mod inotify;

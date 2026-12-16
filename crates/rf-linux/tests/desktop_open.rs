@@ -33,6 +33,8 @@ fn open_dispatches_literal_paths_and_urls_to_desktop_handler() {
     let targets = [
         std::ffi::OsString::from("/a folder/file ; touch SHOULD_NOT_EXIST.txt"),
         std::ffi::OsString::from("--not-an-option.txt"),
+        std::ffi::OsString::from("/a folder/quote \" single ' newline\nతెలుగు.mp4"),
+        std::ffi::OsString::from("file:///a%20folder/movie.mp4"),
         std::ffi::OsString::from("https://example.invalid/?q=a%20b&literal=1"),
         std::ffi::OsString::from_vec(b"/a folder/non-utf8-\xff.txt".to_vec()),
     ];
@@ -48,7 +50,7 @@ fn open_dispatches_literal_paths_and_urls_to_desktop_handler() {
             if result.exists() { break; }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let expected = if Path::new(&target).is_absolute() || target.as_bytes().starts_with(b"https://") {
+        let expected = if Path::new(&target).is_absolute() || target.as_bytes().starts_with(b"https://") || target.as_bytes().starts_with(b"file://") {
             PathBuf::from(&target)
         } else { root.join(&target) };
         let mut bytes = expected.as_os_str().as_bytes().to_vec();
@@ -79,12 +81,44 @@ fn open_rejects_empty_target() {
 }
 
 #[test]
+fn open_reports_helper_failure_and_stderr() {
+    let root = fixture();
+    let helper = root.join("bin/xdg-open");
+    std::fs::write(&helper, "#!/bin/sh\nprintf 'No application is associated with this file' >&2\nexit 4\n").unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let output = child(&root, OsStr::new("/fixture/movie.mp4"), true);
+    assert!(output.status.success(), "helper failure must be returned: {}", String::from_utf8_lossy(&output.stdout));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("No application is associated"), "stderr must reach the caller");
+}
+
+#[test]
+fn open_does_not_wait_for_the_players_lifetime() {
+    let root = fixture();
+    let helper = root.join("bin/xdg-open");
+    std::fs::write(&helper, "#!/bin/sh\nexec /bin/sleep 3\n").unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let start = std::time::Instant::now();
+    let output = child(&root, OsStr::new("/fixture/movie.mp4"), false);
+    assert!(output.status.success());
+    assert!(start.elapsed() < Duration::from_secs(2), "an application may stay open for hours");
+}
+
+#[test]
+fn linux_dock_autostart_has_a_linux_specific_opt_in_gate() {
+    let control = include_str!("../../rf-app/src/dock/control.rs");
+    assert!(control.contains("crate::linux_policy::dock_opted_in"), "imported dock_enabled must not start a Linux dock");
+    let app = include_str!("../../rf-app/src/lib.rs");
+    assert!(app.contains("not(target_os = \"linux\")"), "unsupported DirectLook startup must be platform gated");
+}
+
+#[test]
 #[ignore = "child process entrypoint for the tests above"]
 fn desktop_open_child() {
     let target = std::env::var_os("RF_DESKTOP_OPEN_TARGET").expect("child target");
-    let result = rf_linux::shell::open(Path::new(&target));
+    let result = rf_linux::shell::open_observed(Path::new(&target));
     if std::env::var("RF_DESKTOP_OPEN_ERROR").unwrap() == "yes" {
         assert!(result.is_err(), "unexpected desktop helper launch");
+        println!("{}", result.unwrap_err());
     } else {
         result.expect("the default desktop handler must be launched");
     }

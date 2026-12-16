@@ -71,8 +71,15 @@ pub fn plan(wanted: bool, running: bool) -> Step {
     }
 }
 
-/// `RUSTYFILES_NO_DOCK=1`: this rustyfiles never starts or stops a dock (automated runs, a second copy for testing).
+/// Never manage a dock with RUSTYFILES_NO_DOCK=1, or on Linux without RUSTYFILES_ENABLE_DOCK=1.
+/// An explicitly launched --dock remains independent of a non-consenting file-manager instance.
 fn disabled_by_environment() -> bool {
+    // Linux is a file manager, not the desktop shell. Require Linux-specific consent
+    // even when settings were imported from Windows or an older preview build.
+    #[cfg(target_os = "linux")]
+    if !crate::linux_policy::dock_opted_in(std::env::var_os("RUSTYFILES_ENABLE_DOCK").as_deref()) {
+        return true;
+    }
     std::env::var_os("RUSTYFILES_NO_DOCK").is_some_and(|v| !v.is_empty() && v != "0")
 }
 

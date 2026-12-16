@@ -1,6 +1,8 @@
 //! rustyfiles ve DirectLook'un ortak kodu; iki program da bu kütüphaneyi kullanır.
 
 mod actions;
+#[cfg(target_os = "linux")]
+mod linux_policy;
 mod admin_helper;
 mod torrent_choice;
 mod state_api;
@@ -1492,6 +1494,7 @@ pub fn main() {
             });
         }
         // DirectLook ayrı süreç: önceden başlatılır ki ilk Boşluk beklemesin (testlerde değil)
+        #[cfg(not(target_os = "linux"))]
         if cx.global::<settings::Settings>().directlook_enabled && std::env::var_os("RUSTYFILES_MULTI_INSTANCE").is_none() && !bar_preview {
             look::ipc::send(look::ipc::Msg::Wake, true);
         }

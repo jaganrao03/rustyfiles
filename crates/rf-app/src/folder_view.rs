@@ -11956,6 +11956,7 @@ pub(crate) fn open_in_background_sorted(path: PathBuf, key: SortKey, ascending: 
         crate::archive_view::open_items(cx, vec![path]);
         return;
     }
+    #[cfg(not(target_os = "linux"))]
     std::thread::spawn(move || {
         // FTP: download to a temp copy, then open that
         let own = !rf_win::ftp::is_ftp(&path);
@@ -11980,6 +11981,39 @@ pub(crate) fn open_in_background_sorted(path: PathBuf, key: SortKey, ascending: 
             Err(e) => log::warn!("open {path:?}: {e}"),
         }
     });
+    #[cfg(target_os = "linux")]
+    let origin = cx.active_window();
+    // Only this Linux worker opts into waiting for immediate desktop helper errors.
+    #[cfg(target_os = "linux")]
+    cx.spawn(async move |cx| {
+        let result = cx.background_executor().spawn(async move {
+            let own = !rf_win::ftp::is_ftp(&path);
+            let path = if !own {
+                let name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+                let dir = std::env::temp_dir().join("rustyfiles-ftp");
+                std::fs::create_dir_all(&dir)?;
+                let local = dir.join(name);
+                rf_win::ftp::download(&path.to_string_lossy(), &local)?;
+                local
+            } else {
+                path
+            };
+            let _ = (key, ascending); // Linux desktop handlers choose their own ordering.
+            rf_win::shell::open_observed(&path)
+                .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
+            if own && path.is_file() { rf_win::shell::note_recent(&path); }
+            Ok::<(), anyhow::Error>(())
+        }).await;
+        if let Err(e) = result {
+            log::warn!("open: {e}");
+            let message = e.to_string();
+            let _ = cx.update(|cx| {
+                if let Some(handle) = origin {
+                    let _ = handle.update(cx, |_, window, cx| crate::prompt::notice(t!("Could not open file"), message, window, cx));
+                }
+            });
+        }
+    }).detach();
 }
 
 impl Render for FolderView {

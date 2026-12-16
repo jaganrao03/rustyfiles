@@ -2637,8 +2637,10 @@ pub mod listing {
             }
             let Ok(de) = item else { continue };
             let name = de.file_name().to_string_lossy().into_owned();
-            let link = de.file_type().map_or(false, |ft| ft.is_symlink());
-            let Ok(meta) = de.metadata().or_else(|_| std::fs::symlink_metadata(de.path())) else { continue };
+            let Ok(meta) = de.metadata() else { continue };
+            let link = meta.is_symlink();
+            // Match stat_entry: a directory link opens as a folder, a broken link stays visible.
+            let meta = if link { std::fs::metadata(de.path()).unwrap_or(meta) } else { meta };
             batch.push(entry_from(&name, &meta, link));
             total += 1;
             if batch.len() >= cap {
@@ -2649,6 +2651,21 @@ pub mod listing {
             on_batch(batch);
         }
         Ok(total)
+    }
+
+    #[test]
+    fn directory_links_are_browsable_in_the_initial_listing() {
+        // Linux exposes the current process's descriptor directory via this link.
+        let dir = Path::new("/dev");
+        let mut found = None;
+        list_dir(dir, 8, &|| false, &mut |batch| {
+            if let Some(entry) = batch.into_iter().find(|e| e.name.as_ref() == "fd") {
+                found = Some(entry);
+            }
+        }).unwrap();
+        let entry = found.unwrap();
+        assert!(entry.link && entry.is_dir());
+        assert_eq!(entry.kind, stat_entry(dir, "fd").unwrap().unwrap().kind);
     }
 
     pub fn stat_entry(dir: &Path, name: &str) -> Result<Option<Entry>, ListError> {

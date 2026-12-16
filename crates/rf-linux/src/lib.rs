@@ -30,7 +30,7 @@ pub(crate) fn on_path(program: &str) -> bool {
 pub fn has_subfolder(dir: &std::path::Path) -> Option<bool> {
     let entries = std::fs::read_dir(dir).ok()?;
     for entry in entries.flatten() {
-        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+        if entry.file_type().is_ok_and(|t| t.is_dir() || (t.is_symlink() && entry.path().is_dir())) {
             return Some(true);
         }
     }

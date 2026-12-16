@@ -43,6 +43,12 @@ fn resolve_in(text: &str, list: &[(String, PathBuf)]) -> Option<String> {
     let (name, sub) = split(text)?;
     let (_, path) = list.iter().find(|(n, _)| n.eq_ignore_ascii_case(name) || n.to_lowercase() == name.to_lowercase())?;
     let base = path.to_string_lossy();
+    #[cfg(target_os = "linux")]
+    if path.is_absolute() {
+        // Only the separator after the alias is syntax. Backslashes inside names are literal.
+        let rest = sub.strip_prefix(['/', '\\']).unwrap_or(sub);
+        return Some(format!("{}/{rest}", base.trim_end_matches('/')));
+    }
     let base = base.trim_end_matches(['\\', '/']);
     Some(if sub.is_empty() { format!("{base}\\") } else { format!("{base}{}", sub.replace('/', "\\")) })
 }
@@ -116,6 +122,15 @@ pub fn edit_dialog(dir: PathBuf, window: &mut gpui_kit::Window, cx: &mut gpui_ki
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_folder_aliases_preserve_native_paths() {
+        let list = vec![("demo".to_string(), PathBuf::from("/tmp/Browse Demo/")), ("root".to_string(), PathBuf::from("/"))];
+        assert_eq!(resolve_in("@demo", &list).as_deref(), Some("/tmp/Browse Demo/"));
+        assert_eq!(resolve_in("@demo/nested/a\\b", &list).as_deref(), Some("/tmp/Browse Demo/nested/a\\b"));
+        assert_eq!(resolve_in("@root/etc", &list).as_deref(), Some("/etc"));
+    }
 
     #[test]
     fn resolves_names_and_sub_paths() {

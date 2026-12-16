@@ -4151,7 +4151,7 @@ impl Workspace {
         }
         let pick = self.addr_sel.unwrap_or(0);
         if let Some(p) = self.addr_suggest.get(pick).cloned() {
-            let text = format!("{}\\", p.to_string_lossy().trim_end_matches('\\'));
+            let text = completed_address(&p);
             self.address.update(cx, |s, cx| s.set_value(text.clone(), window, cx));
             self.update_suggestions(text, cx);
         }
@@ -9714,7 +9714,11 @@ fn breadcrumbs(path: &Path, real: bool) -> Vec<(String, Location)> {
     for comp in path.components() {
         acc.push(comp.as_os_str());
         if matches!(comp, std::path::Component::RootDir) {
+            // Linux has no drive crumb to hold the filesystem root.
+            #[cfg(target_os = "linux")]
+            out.push(("/".to_string(), Location::Path(acc.clone())));
             // merge the root separator into the drive crumb
+            #[cfg(windows)]
             if let Some(last) = out.last_mut() {
                 let (_, loc): &mut (String, Location) = last;
                 *loc = Location::Path(acc.clone());
@@ -9756,6 +9760,11 @@ pub(crate) fn untargeted_launch_tab(settings: &crate::settings::Settings) -> Loc
     Location::Home
 }
 
+fn completed_address(p: &Path) -> String {
+    let sep = std::path::MAIN_SEPARATOR;
+    format!("{}{sep}", p.to_string_lossy().trim_end_matches(sep))
+}
+
 fn parse_location(text: &str) -> Option<Location> {
     let t = text.trim().trim_matches('"');
     if t.is_empty() {
@@ -9791,7 +9800,8 @@ fn expand_env(s: &str) -> String {
         return r;
     }
     // "~\Downloads": the user's folder, as in a shell (issue 212)
-    if let Some(r) = std::env::var("USERPROFILE").ok().and_then(|home| rf_core::addrcmd::expand_home(s, &home)) {
+    let home_var = if cfg!(target_os = "linux") { "HOME" } else { "USERPROFILE" };
+    if let Some(r) = std::env::var(home_var).ok().and_then(|home| rf_core::addrcmd::expand_home(s, &home)) {
         return r;
     }
     let mut out = String::new();
@@ -11167,6 +11177,22 @@ mod tests {
         assert_eq!(vertical_tabs_width(9999.0, false), VTAB_MAX_W);
         // a collapsed column is the narrow strip whatever width it had
         assert_eq!(vertical_tabs_width(200.0, true), VTAB_COLLAPSED_W);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_completion_keeps_native_separators() {
+        assert_eq!(super::completed_address(Path::new("/")), "/");
+        assert_eq!(super::completed_address(Path::new("/tmp/a b/")), "/tmp/a b/");
+        assert_eq!(super::completed_address(Path::new("/tmp/a\\")), "/tmp/a\\/");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_root_is_a_navigation_target() {
+        let root = ("/".to_string(), Location::Path(PathBuf::from("/")));
+        assert_eq!(breadcrumbs(Path::new("/"), true), vec![root.clone()]);
+        assert_eq!(breadcrumbs(Path::new("/tmp/a"), false).first(), Some(&root));
     }
 
     #[test]

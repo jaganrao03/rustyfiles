@@ -37,7 +37,7 @@ pub fn window_app_id() -> &'static str {
 /// update from 1.1.5 to 1.1.6 removed the installed `current` and put the new one where only that package sees it, and rustyfiles was
 /// gone after the next restart.
 pub fn applies_update_at_start(first_arg: Option<&str>, packaged: bool, pending: Option<&str>, dismissed: Option<&str>) -> bool {
-    if packaged {
+    if !cfg!(windows) || packaged {
         return false;
     }
     // Later on the update card means this version waits for the Restart button (issue 2076): the card only hid itself, and
@@ -54,6 +54,11 @@ pub fn applies_update_at_start(first_arg: Option<&str>, packaged: bool, pending:
 
 /// First thing in `main`: Velopack's install / update / uninstall hooks run here and exit.
 pub fn startup() {
+    // The release feed and install hooks belong to the Windows build.
+    if !cfg!(windows) {
+        set(State::NotInstalled);
+        return;
+    }
     let first = std::env::args().nth(1);
     // read only: the settings are loaded properly later, with their side effects
     let dismissed = crate::settings::Settings::load_readonly().and_then(|s| s.dismissed_update);
@@ -287,6 +292,7 @@ pub fn takes_betas(switch_on: bool, this_version: &str) -> bool {
 }
 
 fn manager() -> Option<UpdateManager> {
+    if !cfg!(windows) { return None; }
     let betas = takes_betas(BETAS.load(std::sync::atomic::Ordering::Relaxed), env!("CARGO_PKG_VERSION"));
     UpdateManager::new(GithubSource::new(REPO, None, betas), None, None).ok()
 }
@@ -386,6 +392,7 @@ pub fn newer_than_waiting(target: &str, waiting: &str) -> bool {
 }
 
 fn check_with(download: bool, quiet: bool) {
+    if !cfg!(windows) { return; }
     if std::env::var_os("RUSTYFILES_FAKE_UPDATE").is_some() {
         return fake_check(download);
     }
@@ -470,6 +477,7 @@ fn check_with(download: bool, quiet: bool) {
 /// Downloads the update a check found and left (`State::Available`), or looks again and downloads when there is none kept.
 /// Blocking: call off the UI thread.
 pub fn download_available() {
+    if !cfg!(windows) { return; }
     if std::env::var_os("RUSTYFILES_FAKE_UPDATE").is_some() {
         return fake_download();
     }
@@ -507,6 +515,7 @@ fn fetch(um: &UpdateManager, info: UpdateInfo) {
 /// Starts the background checks: soon after start, then every 2 hours (when auto-download is
 /// on; the Check button works either way). Calls `changed` on the UI thread after each.
 pub fn spawn_checks(cx: &mut gpui_kit::App, changed: impl Fn(&mut gpui_kit::App) + 'static) {
+    if !cfg!(windows) { return; }
     // test copies don't look for updates, unless they fake one (RUSTYFILES_FAKE_UPDATE)
     let fake = std::env::var_os("RUSTYFILES_FAKE_UPDATE").is_some();
     // the Store edition: the Store updates it, the checks below ask the Store (asked first, so that a test copy of the package says
@@ -633,7 +642,7 @@ pub fn count_start(cx: &mut gpui_kit::App) {
         }
         s.starts = s.starts.saturating_add(1);
     });
-    if first {
+    if first && cfg!(windows) {
         first_start_defaults(cx);
     }
 }
@@ -641,7 +650,7 @@ pub fn count_start(cx: &mut gpui_kit::App) {
 /// Whether the first start takes over folders: not for a portable copy (it leaves the registry alone) and not when another file
 /// manager already opens folders for this user (taking that over would be a surprise; Quick setup offers it instead).
 fn takes_over_at_first_start(portable: bool, other_handler: bool) -> bool {
-    !portable && !other_handler
+    cfg!(windows) && !portable && !other_handler
 }
 
 /// A new install opens folders in rustyfiles from the start (the user, 2026-12-07: "otherwise why would they download it"):
@@ -687,10 +696,16 @@ mod tests {
         assert_eq!(build_stamp(&when), "2026.10.26 07:33");
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_leaves_the_desktop_folder_handler_alone() {
+        assert!(!takes_over_at_first_start(false, false));
+    }
+
     /// A new install takes over folders, unless it is a portable copy or another file manager opens them already.
     #[test]
     fn the_first_start_takes_over_folders_only_when_nothing_else_does() {
-        assert!(takes_over_at_first_start(false, false));
+        assert_eq!(takes_over_at_first_start(false, false), cfg!(windows));
         assert!(!takes_over_at_first_start(true, false), "a portable copy leaves the registry alone");
         assert!(!takes_over_at_first_start(false, true), "another file manager is kept");
     }
@@ -823,16 +838,22 @@ mod delta_tests {
 mod start_apply_tests {
     use super::applies_update_at_start;
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_never_applies_windows_updates() {
+        assert!(!applies_update_at_start(Some("/tmp"), false, Some("1.2.3"), None));
+    }
+
     /// A waiting update is applied when the user opens rustyfiles, and never by a process started behind the user's back.
     #[test]
     fn only_a_start_the_user_means_applies_a_waiting_update() {
         for open in [None, Some(r"C:\Users\x\Documents"), Some("D:\\"), Some("report.pdf"), Some("--settings=dock"), Some("--settings=speed")] {
-            assert!(applies_update_at_start(open, false, Some("1.2.2"), None), "{open:?}");
+            assert_eq!(applies_update_at_start(open, false, Some("1.2.2"), None), cfg!(windows), "{open:?}");
             assert!(!applies_update_at_start(open, true, Some("1.2.2"), None), "{open:?} inside a package: the new version would land in its private folder");
             // Later on the card put this version off (issue 2076): it waits for the Restart button
             assert!(!applies_update_at_start(open, false, Some("1.2.2"), Some("1.2.2")), "{open:?} put off with Later");
             // a newer version than the one put off was never dismissed
-            assert!(applies_update_at_start(open, false, Some("1.2.3"), Some("1.2.2")), "{open:?} newer than the dismissed one");
+            assert_eq!(applies_update_at_start(open, false, Some("1.2.3"), Some("1.2.2")), cfg!(windows), "{open:?} newer than the dismissed one");
         }
         for side in ["--pick", "--dock", "--shell", "--quick-search", "--no-window", "--update-splash", "--bar-preview", "--shell-probe", "--veloapp-updated", "--veloapp-obsolete", "--open-with-folder"] {
             assert!(!applies_update_at_start(Some(side), false, Some("1.2.2"), None), "{side}");

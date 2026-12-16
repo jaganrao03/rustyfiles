@@ -112,9 +112,8 @@ In `crates/rf-app/Cargo.toml`:
   `rf-linux-shims-*` and `[lib] name` values matching the original crate names, so the
   source keeps using `windows::...`, `gpui_windows::...`, etc. without conditional
   imports.
-- `velopack` is cross-platform in the vendored tree; on Linux it finds no Velopack install
-  and the app runs without updates. Velopack's Windows-only fast callbacks are gated in
-  `installer.rs`.
+- Linux skips Velopack startup, manager creation and scheduled checks. Settings hides
+  the Windows update card and switches. Replace the binary manually after verification.
 
 ### 3.2 Crate responsibilities
 
@@ -137,11 +136,10 @@ Stubs follow two rules:
 1. **Public API parity:** names, fields, enum variants, constants, function signatures,
    generic bounds and derives mirror `crates/rf-win/src/`. Data-only types match exactly
    so call sites and future native implementations do not need edits.
-2. **No misleading success:** where a Windows call has a meaningful side effect (clipboard,
-   shell menus, registry reads, elevation, file-table scanning), the Linux stub reports
-   failure/no-result so existing fallback paths run. Pure helpers (layout geometry, sorting,
-   time formatting, parsing) are implemented directly, which also keeps UI state
-   consistent.
+2. **Unsupported operations:** registry reads, elevation and file-table scanning can
+   return failure or no result. Some legacy stubs still return success without doing
+   anything, including file clipboard writes and dialog registration. Do not rely on
+   these operations. Pure helpers such as sorting and parsing run locally.
 
 Stubs never call into Windows APIs and contain no platform FFI.
 
@@ -178,6 +176,29 @@ The following shared files received small, isolated cross-platform changes:
   decoding is not available yet.
 
 ## 5. Build from source
+
+### Arch Linux / Garuda x86_64 development build
+
+From the pinned Linux worktree, with Rust and Cargo 1.100.1 and the existing lockfile:
+
+```bash
+CARGO_BUILD_JOBS=2 RUST_TEST_THREADS=1 CARGO_PROFILE_FAST_OPT_LEVEL=0 \
+CARGO_PROFILE_FAST_DEBUG=0 CARGO_PROFILE_FAST_LTO=false \
+CARGO_PROFILE_FAST_CODEGEN_UNITS=128 CARGO_PROFILE_FAST_INCREMENTAL=false \
+nice -n 15 timeout 900 cargo build --locked --profile fast -p rf-app --bin rustyfiles
+```
+
+The binary is `target/fast/rustyfiles`. This profile favors build cost over runtime
+performance. GPUI includes both Wayland and X11. The packaging results below are from
+the community branch. They do not verify this build on KDE Wayland.
+
+For manual verification use an empty `RUSTYFILES_CONFIG_DIR` and
+`RUSTYFILES_MULTI_INSTANCE=1`. Pass a local absolute directory path containing a
+space. Check that a nested directory opens, Back and Forward restore the listing,
+and a directory symlink opens inside the app. Check the root breadcrumb, Tab
+completion and `~/` in the address bar. No desktop registration is needed.
+
+### Debian / Ubuntu / Mint
 
 Prerequisites (Debian/Ubuntu/Mint names):
 
@@ -298,7 +319,8 @@ sha256sum linux-deb/rustyfiles_*.deb \
 
 ## 7. Verification
 
-All commands were run from the repository root. Results below reflect the final tree.
+The results below describe the community branch's original verification. The local
+Arch build was checked separately without starting a GUI or installing a package.
 
 ### Static and CI-equivalent checks
 
@@ -332,6 +354,13 @@ All commands were run from the repository root. Results below reflect the final 
 
 ## 8. Known limitations and roadmap
 
+On Linux the first launch leaves the desktop folder handler alone. The explicit
+default-manager control can change the `inode/directory` association through
+`xdg-mime`. Use absolute local paths for launch arguments and alias targets. Desktop
+`file://` URLs, non-UTF-8 names and Windows-style case-insensitive selection
+remain limitations. The listing represents names as UTF-8 strings. Avoid file
+operations on names displayed with replacement characters.
+
 Windows-only features are intentionally inactive on Linux in this first port:
 
 - Explorer shell integration: context menus, property sheets, "Open with", default file
@@ -354,7 +383,7 @@ native Vulkan/VA-API video backend.
 
 - New crates contain no FFI and no unsafe Windows calls; they only expose inert types and
   no-op functions. The `windows` shim is a pure-Rust type/function surface.
-- Failure-returning stubs (`windows_registry`, `rf_elevate`, clipboard, registry-backed
+- Failure-returning stubs (`windows_registry`, `rf_elevate`, registry-backed
   discovery) cause existing optional features to be skipped rather than claiming success.
 - The state API's non-Windows output path writes to stdout only; the Windows console
   attach logic is unchanged under `cfg(windows)`.
